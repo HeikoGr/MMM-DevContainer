@@ -8,6 +8,11 @@ updates:
     # A fresh release waits 3 days: a compromised or broken one is usually pulled by then.
     cooldown:
       default-days: 3
+    # Squash merges take the PR title, which has to follow Conventional Commits;
+    # without a fixed prefix Dependabot writes "Bump ..." and the title check fails.
+    commit-message:
+      prefix: ci
+      include: scope
     groups:
       actions:
         update-types: [minor, patch]
@@ -23,3 +28,6 @@ updates:
       interval: weekly
     cooldown:
       default-days: 3
+    commit-message:
+      prefix: build
+      include: scope
