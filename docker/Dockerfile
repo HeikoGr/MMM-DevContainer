@@ -1,6 +1,6 @@
 FROM node:26-trixie-slim
 
-ARG PLAYWRIGHT_VERSION=1.65
+ARG PLAYWRIGHT_VERSION=1.66
 ARG MAGICMIRROR_REPO_URL=https://github.com/MagicMirrorOrg/MagicMirror.git
 ARG MAGICMIRROR_REPO_REF=v2.38.0
 ARG MM_CHECKER_REPO_URL=https://github.com/MagicMirrorOrg/MagicMirror-3rd-Party-Modules.git
@@ -8,10 +8,10 @@ ARG MM_CHECKER_REPO_REF=main
 # Bundled third-party modules and global npm tools, pinned so the weekly rebuild does not change
 # what is in the image without a commit here. Moving them on: docs/dependency-maintenance.md.
 ARG MMM_CURSOR_REF=e0c4feff852a4561d1fe5955d06a3e812ec5f562
-ARG MMM_CAROUSEL_REF=934f6195d2488f28a7740296234bde822910ab83
-ARG MMM_KEYBINDINGS_REF=9752946f431043835c295531e7515299e25ba3a0
-ARG PM2_VERSION=7.1.2
-ARG PLAYWRIGHT_MCP_VERSION=0.0.84
+ARG MMM_CAROUSEL_REF=161a42995d36d1d8f69dfa9bf46a88303e346473
+ARG MMM_KEYBINDINGS_REF=cc66ae245f6b0c22d7ad1284691431c57f5ddfd2
+ARG PM2_VERSION=7.1.4
+ARG PLAYWRIGHT_MCP_VERSION=0.0.87
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
