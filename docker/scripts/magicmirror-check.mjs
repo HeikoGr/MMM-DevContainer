@@ -501,17 +501,14 @@ async function prepareCheckerFiles(checkerRepo, validModules) {
 }
 
 /*
- * The checker repository removed its generic stage runner in 98e4fc0e
- * (2026-09-13): scripts/orchestrator/in-process-stage-runner.ts and
- * scripts/orchestrator/stage-executor.ts are gone, and
- * scripts/orchestrator/index.ts now hard-codes a switch over the stage ids and
- * exports only main(). main() always runs collect-metadata, which scrapes every
- * published module from GitHub - the opposite of what a local check needs. So
- * the pipeline is driven here instead, calling exactly the stage functions that
- * index.ts calls, with collect-metadata substituted by the local working copy.
+ * The checker repository has no stage graph and no generic stage runner any
+ * more: scripts/orchestrator/index.ts calls the stage functions in a fixed
+ * order. Its pipeline always starts with collect-metadata, which works on the
+ * whole published catalogue - the opposite of what a local check needs. So the
+ * pipeline is driven here instead, calling the same stage functions in the same
+ * order, with collect-metadata substituted by the local working copy.
  */
 const STAGE_MODULE_PATHS = {
-  stageGraph: 'scripts/orchestrator/stage-graph.ts',
   parallelProcessing: 'scripts/parallel-processing.ts',
   aggregateCatalogue: 'scripts/aggregate-catalogue.ts',
   generateResultMarkdown: 'scripts/generate-result-markdown.ts',
@@ -559,20 +556,15 @@ async function runChecker(checkerRepo, moduleDataArray, validModules) {
 
   const checkerRepoUrl = pathToFileURL(`${checkerRepo}${path.sep}`).href;
   const stageModules = await importStageModules(checkerRepoUrl);
-  const { loadStageGraph, buildExecutionPlan } = stageModules.stageGraph;
   const { runParallelProcessing, writeSkippedModulesFile } = stageModules.parallelProcessing;
   const { runAggregateCatalogue } = stageModules.aggregateCatalogue;
   const { runGenerateResultMarkdown } = stageModules.generateResultMarkdown;
-
-  const graphPath = path.join(checkerRepo, 'pipeline', 'stage-graph.json');
-  const graph = await loadStageGraph(graphPath);
-  const { stages } = buildExecutionPlan(graph, 'full-refresh-parallel');
 
   const spinnerFrames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
   let frameIndex = 0;
   let elapsed = 0;
   const tick = 200;
-  let activeStage = 'collect-metadata';
+  let activeStage = 'parallel-processing';
 
   const spinnerInterval = setInterval(() => {
     const frame = spinnerFrames[frameIndex++ % spinnerFrames.length];
@@ -604,62 +596,42 @@ async function runChecker(checkerRepo, moduleDataArray, validModules) {
   const deferredMessages = [];
   const runLogger = {
     info: () => {},
-    warn: (message) => deferredMessages.push(`⚠️  ${String(message).trim()}`),
+    warn: (message) => {
+      // Expected on every run, localOnly switches the cache off.
+      if (String(message).startsWith('Analysis cache disabled')) return;
+      deferredMessages.push(`⚠️  ${String(message).trim()}`);
+    },
     error: (message) => deferredMessages.push(`❌ ${String(message).trim()}`),
   };
 
   // collect-metadata is replaced by the modules prepared from the local working
   // copy; every stage after it is the unmodified upstream pipeline.
-  const state = { modules: moduleDataArray };
-
   try {
-    for (const stage of stages) {
-      activeStage = stage.id;
+    // localOnly analyses the prepared copy as it is. Without it the checker may
+    // clone the published repository over it, and it caches results by last
+    // commit, so uncommitted changes would be reported with stale findings.
+    const processing = await runParallelProcessing({
+      modules: moduleDataArray,
+      projectRoot: checkerRepo,
+      runLogger,
+      localOnly: true,
+    });
+    await writeSkippedModulesFile(processing.results, checkerRepo);
 
-      switch (stage.id) {
-        case 'collect-metadata':
-          // Already done locally in prepareCheckerFiles().
-          break;
+    activeStage = 'aggregate-catalogue';
+    const aggregate = await runAggregateCatalogue({
+      processedModules: processing.processedModules,
+      projectRoot: checkerRepo,
+      runLogger,
+    });
 
-        case 'parallel-processing': {
-          const result = await runParallelProcessing({
-            modules: state.modules,
-            projectRoot: checkerRepo,
-            runLogger,
-          });
-          state.processedModules = result.processedModules;
-          await writeSkippedModulesFile(result.results, checkerRepo);
-          break;
-        }
-
-        case 'aggregate-catalogue': {
-          const result = await runAggregateCatalogue({
-            processedModules: state.processedModules,
-            projectRoot: checkerRepo,
-            runLogger,
-          });
-          state.stats = result.stats;
-          break;
-        }
-
-        case 'generate-result-markdown': {
-          await runGenerateResultMarkdown({
-            processedModules: state.processedModules,
-            projectRoot: checkerRepo,
-            runLogger,
-            stats: state.stats,
-          });
-          break;
-        }
-
-        default:
-          throw new Error(
-            `Unsupported pipeline stage "${stage.id}". The checker pipeline has gained ` +
-              `a stage this script does not implement - see scripts/orchestrator/index.ts ` +
-              `in ${UPSTREAM_REPO}.`,
-          );
-      }
-    }
+    activeStage = 'generate-result-markdown';
+    await runGenerateResultMarkdown({
+      processedModules: processing.processedModules,
+      projectRoot: checkerRepo,
+      runLogger,
+      stats: aggregate.stats,
+    });
   } finally {
     clearInterval(spinnerInterval);
     flushSpinner();
