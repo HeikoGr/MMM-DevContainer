@@ -510,7 +510,7 @@ async function prepareCheckerFiles(checkerRepo, validModules) {
  */
 const STAGE_MODULE_PATHS = {
   parallelProcessing: 'scripts/parallel-processing.ts',
-  aggregateCatalogue: 'scripts/aggregate-catalogue.ts',
+  catalogueOutput: 'scripts/shared/module-catalogue-output.ts',
   generateResultMarkdown: 'scripts/generate-result-markdown.ts',
 };
 
@@ -557,7 +557,7 @@ async function runChecker(checkerRepo, moduleDataArray, validModules) {
   const checkerRepoUrl = pathToFileURL(`${checkerRepo}${path.sep}`).href;
   const stageModules = await importStageModules(checkerRepoUrl);
   const { runParallelProcessing, writeSkippedModulesFile } = stageModules.parallelProcessing;
-  const { runAggregateCatalogue } = stageModules.aggregateCatalogue;
+  const { writePublishedCatalogueOutputs } = stageModules.catalogueOutput;
   const { runGenerateResultMarkdown } = stageModules.generateResultMarkdown;
 
   const spinnerFrames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -618,19 +618,15 @@ async function runChecker(checkerRepo, moduleDataArray, validModules) {
     });
     await writeSkippedModulesFile(processing.results, checkerRepo);
 
-    activeStage = 'aggregate-catalogue';
-    const aggregate = await runAggregateCatalogue({
-      processedModules: processing.processedModules,
-      projectRoot: checkerRepo,
-      runLogger,
-    });
-
-    activeStage = 'generate-result-markdown';
+    // The two halves of upstream's publishCatalogue(), without its validation
+    // against the schemas of the published catalogue.
+    activeStage = 'publish';
+    const published = await writePublishedCatalogueOutputs(processing.processedModules, checkerRepo);
     await runGenerateResultMarkdown({
       processedModules: processing.processedModules,
       projectRoot: checkerRepo,
       runLogger,
-      stats: aggregate.stats,
+      stats: published.stats,
     });
   } finally {
     clearInterval(spinnerInterval);
@@ -653,7 +649,12 @@ async function parseCheckerResults(checkerRepo, validModules) {
   const modulesData = JSON.parse(await fs.readFile(modulesJsonPath, 'utf8'));
   const resultMd = await fs.readFile(path.join(checkerRepo, 'website', 'result.md'), 'utf8');
 
-  const moduleSections = resultMd.split(/### \[/).slice(1);
+  // A module section ends at the next level 2 heading: the rule statistics
+  // ("## Check frequency") follow the last module.
+  const moduleSections = resultMd
+    .split(/^### \[/m)
+    .slice(1)
+    .map((section) => section.split(/^## /m)[0]);
   const issuesByModule = {};
 
   for (const section of moduleSections) {
